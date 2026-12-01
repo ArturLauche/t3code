@@ -104,6 +104,11 @@ const TerminalProviderCapabilitiesV2 = {
     nativeItemIds: "none",
     nativeRequestIds: "none",
   },
+  // A terminal is a raw shell on the server; T3 cannot narrow what it reaches,
+  // so runtime access stays a client-boundary concern rather than native policy.
+  runtimePolicy: {
+    enforcement: "client-boundary",
+  },
 } satisfies OrchestrationV2ProviderCapabilities;
 
 const TERMINAL_SESSION_MESSAGE =
