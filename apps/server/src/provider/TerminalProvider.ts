@@ -72,7 +72,9 @@ export function buildInitialTerminalProviderSnapshot(
           : {
               installed: false,
               version: null,
-              status: "disabled",
+              // The probe result itself cannot say "disabled"; buildServerProvider
+              // overrides the status from `enabled` for the published snapshot.
+              status: "warning",
               auth: { status: "unknown" },
               message: "Terminal is disabled in T3 Code settings.",
             },

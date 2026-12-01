@@ -119,6 +119,18 @@ export function openSettings<Name extends SettingsPageName>(
 }
 
 /**
+ * Pushes one Settings page below the current screen. Every Settings page is a valid route
+ * name, but the full union at once is wider than the checker can resolve through
+ * navigate's overloads, so the call gets one named signature.
+ */
+export function pushSettingsPage(
+  navigation: { readonly navigate: unknown },
+  page: SettingsPageName,
+): void {
+  (navigation.navigate as (name: SettingsPageName) => void)(page);
+}
+
+/**
  * Closes a Settings page that finished its job. The first page beside the list is replaced with
  * `fallback` when the window has columns, since going back would leave the detail column empty.
  */
