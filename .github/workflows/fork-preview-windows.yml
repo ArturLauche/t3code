@@ -7,7 +7,8 @@ name: Fork Windows Preview
 #
 # Triggers:
 #   - push to main (so merging a PR publishes a fresh preview)
-#   - manual workflow_dispatch (pick any branch)
+#   - push to the Windows installer fix branch while validating (artifact only)
+#   - manual workflow_dispatch (pick any branch; only main publishes a prerelease)
 #
 # Notes:
 #   - Unsigned build (no Azure Trusted Signing secrets in a fork).
@@ -18,10 +19,11 @@ on:
   push:
     branches:
       - main
+      - fix/fork-windows-installer
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: fork-windows-preview-${{ github.ref }}
@@ -36,21 +38,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
+          persist-credentials: false
           sparse-checkout: |
             /*
             !/.repos/
           sparse-checkout-cone-mode: false
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 12.14.0
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - name: Setup Vite+ on PATH
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
         with:
           node-version-file: package.json
-          cache: pnpm
+          cache: false
+          run-install: false
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -80,11 +79,7 @@ jobs:
 
       - name: Install dependencies
         shell: bash
-        run: pnpm install --frozen-lockfile
-
-      - name: Build JS bundle (server + web + Electron main)
-        shell: bash
-        run: pnpm exec vp run build:desktop
+        run: vp install --frozen-lockfile
 
       - name: Resolve preview version
         id: version
@@ -98,16 +93,38 @@ jobs:
         shell: bash
         run: node scripts/build-desktop-artifact.ts --platform win --target nsis --arch x64 --build-version "${{ steps.version.outputs.version }}" --verbose
 
-      - name: List release outputs
-        shell: bash
-        run: ls -la release/
+      - name: Verify the installer and write its checksum
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem release/ -File -Filter *.exe)
+          if ($installers.Count -ne 1 -or $installers[0].Length -le 0) {
+            throw 'Expected one non-empty Windows installer in release/'
+          }
+          $installer = $installers[0]
+          $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($installer.Name)" | Set-Content -LiteralPath "release/SHA256SUMS.txt" -Encoding ascii
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: windows-preview-x64
-          path: release/*.exe
+          path: |
+            release/*.exe
+            release/SHA256SUMS.txt
           if-no-files-found: error
+
+  publish:
+    name: Publish rolling Windows preview
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-preview-x64
+          path: release
 
       - name: Publish to rolling fork-windows-preview release
         uses: softprops/action-gh-release@v2
@@ -119,10 +136,12 @@ jobs:
           body: |
             Rolling unsigned Windows x64 preview from fork builds (GitHub-hosted `windows-latest`).
 
-            Version: ${{ steps.version.outputs.version }}
+            Build: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
             Commit: ${{ github.sha }}
 
             No WSL runtime embedded. Install at your own risk; these are not official signed builds.
-          files: release/*.exe
+          files: |
+            release/*.exe
+            release/SHA256SUMS.txt
           fail_on_unmatched_files: true
           token: ${{ github.token }}
